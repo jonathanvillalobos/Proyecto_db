@@ -1,5 +1,4 @@
 import os
-import os
 from decimal import Decimal, InvalidOperation
 from functools import wraps
 
@@ -205,6 +204,84 @@ def nuevo_producto():
         )
 
     flash(mensaje, "success")
+    return redirect("/productos")
+
+
+@app.route("/productos/editar/<clave>", methods=["GET", "POST"])
+@login_required
+def editar_producto(clave):
+    dao = ProductoDAO()
+
+    if request.method == "GET":
+        try:
+            producto = dao.buscar(clave)
+        except (psycopg.Error, RuntimeError, ValueError):
+            return render_template("errorbd.html"), 503
+
+        if producto is None:
+            flash("No se encontró el producto solicitado.", "danger")
+            return redirect("/productos")
+
+        precio = str(producto.get("precio", ""))
+        producto["precio"] = precio.replace("$", "").replace(",", "").strip()
+        return render_template(
+            "producto_form.html",
+            modo="editar",
+            producto=producto,
+        )
+
+    formulario = request.form.to_dict()
+    formulario["clave"] = clave
+    datos_originales, datos, errores = validar_datos_producto(formulario)
+    if errores:
+        for error in errores:
+            flash(error, "danger")
+        return render_template(
+            "producto_form.html",
+            modo="editar",
+            producto=datos_originales,
+        )
+
+    try:
+        mensaje = dao.modificar(
+            datos["clave"],
+            datos["descripcion"],
+            datos["unidad"],
+            datos["precio"],
+            datos["existencia"],
+        )
+    except (psycopg.Error, RuntimeError, ValueError) as error:
+        diagnostico = error.diag if isinstance(error, psycopg.Error) else None
+        mensaje_error = (
+            diagnostico.message_primary if diagnostico is not None else None
+        ) or str(error)
+        flash(mensaje_error, "danger")
+        return render_template(
+            "producto_form.html",
+            modo="editar",
+            producto=datos_originales,
+        )
+
+    categoria = "success" if "correctamente" in mensaje.lower() else "warning"
+    flash(mensaje, categoria)
+    return redirect("/productos")
+
+
+@app.route("/productos/eliminar/<clave>", methods=["POST"])
+@login_required
+def eliminar_producto(clave):
+    try:
+        mensaje = ProductoDAO().eliminar(clave)
+    except (psycopg.Error, RuntimeError, ValueError) as error:
+        diagnostico = error.diag if isinstance(error, psycopg.Error) else None
+        mensaje_error = (
+            diagnostico.message_primary if diagnostico is not None else None
+        ) or str(error)
+        flash(mensaje_error, "danger")
+        return redirect("/productos")
+
+    categoria = "success" if "correctamente" in mensaje.lower() else "warning"
+    flash(mensaje, categoria)
     return redirect("/productos")
 
 
