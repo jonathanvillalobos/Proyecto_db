@@ -5,6 +5,7 @@ import psycopg
 from dotenv import load_dotenv
 from flask import Flask, flash, redirect, render_template, request, session
 
+from modelo.dao.producto_dao import ProductoDAO
 from modelo.dao.usuario_dao import UsuarioDAO
 
 load_dotenv()
@@ -81,7 +82,28 @@ def logout():
 @app.get("/productos")
 @login_required
 def productos():
-    return render_template("productos.html")
+    clave = request.args.get("clave", "").strip()
+
+    try:
+        if clave:
+            producto = ProductoDAO().buscar(clave)
+            lista_productos = [producto] if producto is not None else []
+        else:
+            lista_productos = ProductoDAO().consultar()
+
+        for producto in lista_productos:
+            producto["clave"] = (producto.get("clave") or "").strip()
+            producto["unidad"] = (producto.get("unidad") or "").strip()
+            precio = producto.get("precio")
+            producto["precio"] = str(precio).strip() if precio is not None else ""
+    except (psycopg.Error, RuntimeError, ValueError):
+        return render_template("errorbd.html"), 503
+
+    return render_template(
+        "productos.html",
+        productos=lista_productos,
+        clave_busqueda=clave,
+    )
 
 
 if __name__ == "__main__":
