@@ -1,4 +1,6 @@
 import os
+import os
+from decimal import Decimal, InvalidOperation
 from functools import wraps
 
 import psycopg
@@ -26,6 +28,62 @@ def login_required(view_func):
         return view_func(*args, **kwargs)
 
     return wrapped_view
+
+
+def validar_datos_producto(formulario):
+    campos = ("clave", "descripcion", "unidad", "precio", "existencia")
+    datos_originales = {campo: formulario.get(campo, "") for campo in campos}
+    datos = {campo: valor.strip() for campo, valor in datos_originales.items()}
+    errores = []
+
+    nombres = {
+        "clave": "La clave",
+        "descripcion": "La descripción",
+        "unidad": "La unidad",
+        "precio": "El precio",
+        "existencia": "La existencia",
+    }
+    for campo, nombre in nombres.items():
+        if not datos[campo]:
+            errores.append(f"{nombre} es obligatorio.")
+
+    longitudes_maximas = {
+        "clave": 6,
+        "descripcion": 80,
+        "unidad": 10,
+    }
+    for campo, maximo in longitudes_maximas.items():
+        if len(datos[campo]) > maximo:
+            errores.append(
+                f"{nombres[campo]} no puede superar {maximo} caracteres."
+            )
+
+    precio = None
+    if datos["precio"]:
+        try:
+            precio = Decimal(datos["precio"])
+            if not precio.is_finite() or precio < 0:
+                errores.append("El precio debe ser un número válido no negativo.")
+        except InvalidOperation:
+            errores.append("El precio debe ser un número decimal válido.")
+
+    existencia = None
+    if datos["existencia"]:
+        try:
+            existencia = int(datos["existencia"])
+            if existencia < 0:
+                errores.append("La existencia no puede ser negativa.")
+        except ValueError:
+            errores.append("La existencia debe ser un número entero válido.")
+
+    datos_validados = {
+        "clave": datos["clave"],
+        "descripcion": datos["descripcion"],
+        "unidad": datos["unidad"],
+        "precio": precio,
+        "existencia": existencia,
+    }
+    return datos_originales, datos_validados, errores
 
 
 @app.get("/")
@@ -104,6 +162,50 @@ def productos():
         productos=lista_productos,
         clave_busqueda=clave,
     )
+
+
+@app.route("/productos/nuevo", methods=["GET", "POST"])
+@login_required
+def nuevo_producto():
+    if request.method == "GET":
+        return render_template(
+            "producto_form.html",
+            modo="nuevo",
+            producto={},
+        )
+
+    datos_originales, datos, errores = validar_datos_producto(request.form)
+    if errores:
+        for error in errores:
+            flash(error, "danger")
+        return render_template(
+            "producto_form.html",
+            modo="nuevo",
+            producto=datos_originales,
+        )
+
+    try:
+        mensaje = ProductoDAO().insertar(
+            datos["clave"],
+            datos["descripcion"],
+            datos["unidad"],
+            datos["precio"],
+            datos["existencia"],
+        )
+    except psycopg.Error as error:
+        diagnostico = error.diag
+        mensaje_error = (
+            diagnostico.message_primary if diagnostico is not None else None
+        ) or str(error)
+        flash(mensaje_error, "danger")
+        return render_template(
+            "producto_form.html",
+            modo="nuevo",
+            producto=datos_originales,
+        )
+
+    flash(mensaje, "success")
+    return redirect("/productos")
 
 
 if __name__ == "__main__":
